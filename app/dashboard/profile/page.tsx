@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@supabase/supabase-js";
@@ -34,6 +34,8 @@ export default function ProfilePage() {
   
   const [isProcessing, setIsProcessing] = useState(false);
   const [message, setMessage] = useState({ text: "", isError: false });
+  
+  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   useEffect(() => {
     const getUser = async () => {
@@ -62,17 +64,22 @@ export default function ProfilePage() {
       }
     };
     getUser();
+
+    // Cleanup polling on unmount
+    return () => {
+      if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
+    };
   }, [router]);
 
   const handleDeposit = async () => {
     const amount = Number(depositAmount);
-    // Minimum deposit is 15,000
-    if (amount < 15000) return setMessage({ text: "Minimum deposit is 15,000 UGX", isError: true });
+    // Minimum deposit is 500
+    if (amount < 500) return setMessage({ text: "Minimum deposit is 500 UGX", isError: true });
     if (!depositPhone || depositPhone.length < 9) return setMessage({ text: "Please enter a valid phone number", isError: true });
 
     setIsDepositing(true);
     setMessage({ text: "", isError: false });
-    setDepositStatus("Sending prompt to your phone...");
+    setDepositStatus("Initiating payment...");
 
     try {
       const response = await fetch("/api/deposit", {
@@ -80,27 +87,29 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ amount, phone: depositPhone, userId })
       });
+      
       const data = await response.json();
+      
       if (!response.ok) throw new Error(data.error);
 
       setDepositStatus("Check your phone and enter PIN...");
 
-      // Poll PesaJet every 3 seconds
-      const interval = setInterval(async () => {
+      // Poll Vortex Pay status every 3 seconds
+      pollIntervalRef.current = setInterval(async () => {
         const statusRes = await fetch(`/api/deposit/status?reference=${data.reference}`);
         const statusData = await statusRes.json();
 
         if (statusData.status === "COMPLETED") {
-          clearInterval(interval);
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           setDepositStatus("Success! Balance credited.");
           setTimeout(() => {
             setIsDepositOpen(false);
             setIsDepositing(false);
             setDepositAmount("");
             window.location.reload(); 
-          }, 2000);
-        } else if (statusData.status === "FAILED" || statusData.status === "EXPIRED") {
-          clearInterval(interval);
+          }, 1500);
+        } else if (statusData.status === "failed" || statusData.status === "FAILED") {
+          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
           setDepositStatus("Payment failed or cancelled.");
           setIsDepositing(false);
         }
@@ -137,7 +146,7 @@ export default function ProfilePage() {
     }
 
     const amount = Number(withdrawAmount);
-    // Minimum withdrawal is 5,000
+    // Minimum withdrawal is 5000
     if (amount < 5000) return setMessage({ text: "Minimum withdrawal is 5,000 UGX", isError: true });
     if (amount > Number(balance)) return setMessage({ text: "Insufficient balance", isError: true });
 
@@ -265,7 +274,7 @@ export default function ProfilePage() {
             ) : (
               <>
                 <label className="block text-[10px] font-bold tracking-widest text-gray-500 uppercase mb-1">Amount (UGX)</label>
-                <input type="number" placeholder="Minimum 15,000" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-gray-900 font-bold text-lg mb-4 focus:outline-none focus:border-blue-500" />
+                <input type="number" placeholder="Minimum 500" value={depositAmount} onChange={(e) => setDepositAmount(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-gray-900 font-bold text-lg mb-4 focus:outline-none focus:border-blue-500" />
                 
                 <label className="block text-[10px] font-bold tracking-widest text-gray-500 uppercase mb-1">Phone Number to Pay From</label>
                 <input type="tel" placeholder="e.g. 0700123456" value={depositPhone} onChange={(e) => setDepositPhone(e.target.value)} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-gray-900 font-bold text-lg mb-6 focus:outline-none focus:border-blue-500" />
