@@ -7,7 +7,6 @@ const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const supabase = createClient(supabaseUrl, supabaseKey);
 
-const ACCENT = "#E8B4A8";
 const BTN_GRAD =
   "bg-gradient-to-br from-[#f6d9cb] via-[#dfa593] to-[#bd7f6f] text-[#1a0c10] shadow-[0_6px_20px_rgba(189,127,111,0.35)]";
 
@@ -46,6 +45,7 @@ export default function ProductsPage() {
           .from("user_perfumes")
           .select("*")
           .eq("user_id", user.id);
+
         setUserPerfumes(up || []);
         setMyProductsCount(up?.length || 0);
 
@@ -101,22 +101,27 @@ export default function ProductsPage() {
         .eq("user_id", userId);
       if (updErr) throw updErr;
 
-      const { error: upErr } = await supabase
-        .from("user_perfumes")
-        .insert({ user_id: userId, perfume_id: perfume.id });
+      const { error: upErr } = await supabase.from("user_perfumes").insert({
+        user_id: userId,
+        perfume_name: perfume.name,
+        price_paid: price,
+        daily_income: Number(perfume.daily),
+        cycle_days: Number(perfume.cycle),
+        status: "ACTIVE",
+        days_paid: 0,
+        plan_type: perfume.plan_type || "daily",
+        is_granted: false,
+      });
       if (upErr) throw upErr;
 
-      const { error: txErr } = await supabase
-        .from("transactions")
-        .insert({
-          user_id: userId,
-          type: "PURCHASE",
-          amount: price,
-          status: "COMPLETED",
-        });
+      const { error: txErr } = await supabase.from("transactions").insert({
+        user_id: userId,
+        type: "PURCHASE",
+        amount: price,
+        status: "COMPLETED",
+      });
       if (txErr) throw txErr;
 
-      setMyProductsCount((c) => c + 1);
       await loadData();
       alert(`You purchased ${perfume.name}!`);
     } catch (e: any) {
@@ -126,10 +131,16 @@ export default function ProductsPage() {
     }
   };
 
-  const purchasedDetails = userPerfumes.map((up: any) => {
-    const perfume = perfumes.find((p) => p.id === up.perfume_id);
-    return { ...up, perfume };
-  });
+  const purchasedDetails = userPerfumes.map((up: any) => ({
+    ...up,
+    perfume: {
+      name: up.perfume_name,
+      price: up.price_paid,
+      image:
+        perfumes.find((p) => p.name === up.perfume_name)?.image ||
+        FALLBACK_BANNER_1,
+    },
+  }));
 
   return (
     <div className="min-h-screen bg-[#0d0709] text-white px-4 pt-6 pb-28">
@@ -282,27 +293,23 @@ export default function ProductsPage() {
                   You haven't purchased any products yet.
                 </p>
               ) : (
-                purchasedDetails.map((item: any, idx) => (
+                purchasedDetails.map((item: any, idx: number) => (
                   <div
                     key={item.id || idx}
                     className="flex items-center gap-3 bg-white/5 border border-white/10 p-3 rounded-2xl"
                   >
-                    {item.perfume?.image && (
-                      <img
-                        src={item.perfume.image}
-                        alt={item.perfume.name}
-                        className="w-12 h-12 rounded-lg object-cover"
-                      />
-                    )}
+                    <img
+                      src={item.perfume.image}
+                      alt={item.perfume.name}
+                      className="w-12 h-12 rounded-lg object-cover"
+                    />
                     <div>
                       <p className="text-white font-bold text-sm">
-                        {item.perfume?.name || "Unknown product"}
+                        {item.perfume.name}
                       </p>
-                      {item.perfume && (
-                        <p className="text-[11px] text-white/50">
-                          UGX {Number(item.perfume.price).toLocaleString()}
-                        </p>
-                      )}
+                      <p className="text-[11px] text-white/50">
+                        UGX {Number(item.perfume.price).toLocaleString()}
+                      </p>
                     </div>
                   </div>
                 ))
