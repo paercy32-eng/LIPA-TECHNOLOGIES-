@@ -1,243 +1,314 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
 const supabase = createClient(supabaseUrl, supabaseKey);
 
-// Reusing the Novida water images
-const NOVIDA_IMAGES = [
-  "https://images.unsplash.com/photo-1548839140-29a749e1cf4d?q=80&w=400&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1523362628745-0c100150b504?q=80&w=400&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1602143407151-7111542de6e8?q=80&w=400&auto=format&fit=crop",
-  "https://images.unsplash.com/photo-1574966739987-65e38db0f7ce?q=80&w=400&auto=format&fit=crop",
-];
+const ACCENT = "#E8B4A8";
+const BTN_GRAD =
+  "bg-gradient-to-br from-[#f6d9cb] via-[#dfa593] to-[#bd7f6f] text-[#1a0c10] shadow-[0_6px_20px_rgba(189,127,111,0.35)]";
 
-function LiveTimer({ targetTime, isLocked }: { targetTime: number, isLocked?: boolean }) {
-  const [timeLeft, setTimeLeft] = useState(targetTime - Date.now());
+const FALLBACK_BANNER_1 =
+  "https://images.unsplash.com/photo-1543163521-1bf539c55dd2?q=80&w=800&auto=format&fit=crop";
+const FALLBACK_BANNER_2 =
+  "https://images.unsplash.com/photo-1515347619252-60a4bf4fff4f?q=80&w=800&auto=format&fit=crop";
 
-  useEffect(() => {
-    setTimeLeft(targetTime - Date.now());
-    const interval = setInterval(() => setTimeLeft(targetTime - Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, [targetTime]);
+export default function ProductsPage() {
+  const [perfumes, setPerfumes] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [userId, setUserId] = useState("");
+  const [myProductsCount, setMyProductsCount] = useState(0);
+  const [cumulativeIncome, setCumulativeIncome] = useState(0);
+  const [userPerfumes, setUserPerfumes] = useState<any[]>([]);
+  const [purchasingId, setPurchasingId] = useState<string | null>(null);
+  const [message, setMessage] = useState({ text: "", isError: false });
+  const [showMyProducts, setShowMyProducts] = useState(false);
 
-  if (timeLeft <= 0) return <span className="text-blue-600 font-bold">Processing...</span>;
-
-  const days = Math.floor(timeLeft / (1000 * 60 * 60 * 24));
-  const hours = Math.floor((timeLeft / (1000 * 60 * 60)) % 24);
-  const minutes = Math.floor((timeLeft / 1000 / 60) % 60);
-  const seconds = Math.floor((timeLeft / 1000) % 60);
-
-  return (
-    <span className={isLocked ? "text-orange-500" : "text-blue-600"}>
-      {days > 0 ? `${days}d ` : ''}
-      {hours.toString().padStart(2, '0')}:{minutes.toString().padStart(2, '0')}:{seconds.toString().padStart(2, '0')}
-    </span>
-  );
-}
-
-export default function IncomePage() {
-  const [investments, setInvestments] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-
-  useEffect(() => {
-    const fetchAndProcessInvestments = async () => {
+  const loadData = useCallback(async () => {
+    try {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        setIsLoading(false);
-        return;
+      if (user) setUserId(user.id);
+
+      const { data: perfumesData, error: perfumesErr } = await supabase
+        .from("perfumes")
+        .select("*")
+        .order("price", { ascending: true });
+
+      if (perfumesErr) throw perfumesErr;
+      setPerfumes(perfumesData || []);
+
+      if (user) {
+        const { data: up } = await supabase
+          .from("user_perfumes")
+          .select("*")
+          .eq("user_id", user.id);
+        setUserPerfumes(up || []);
+        setMyProductsCount(up?.length || 0);
+
+        const { data: txs } = await supabase
+          .from("transactions")
+          .select("amount, type")
+          .eq("user_id", user.id);
+
+        const incomeTypes = ["DAILY_EARNING", "COMMISSION", "REWARD", "GIFT"];
+        const totalIncome = (txs || [])
+          .filter((t: any) => incomeTypes.includes(t.type))
+          .reduce((sum: number, t: any) => sum + Number(t.amount || 0), 0);
+        setCumulativeIncome(totalIncome);
       }
-
-      // Fetch User's Investments with Product Details joined
-      const { data: invs, error: invsError } = await supabase
-        .from("investments")
-        .select("*, products(name, duration_days, daily_payout, min_amount)")
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false });
-
-      if (invsError) {
-        console.error("Investments load error:", invsError);
-        setLoadError(invsError.message);
-        setIsLoading(false);
-        return;
-      }
-
-      setLoadError("");
-
-      if (invs) {
-        let updatedInvs = [...invs];
-        let totalCreditToAdd = 0;
-
-        for (let i = 0; i < updatedInvs.length; i++) {
-          const inv = updatedInvs[i];
-          if (!inv.products || inv.status === "COMPLETED") continue;
-
-          const startTime = new Date(inv.created_at).getTime();
-          const hoursElapsed = (Date.now() - startTime) / (1000 * 60 * 60);
-          const daysElapsed = Math.floor(hoursElapsed / 24);
-          const currentPayouts = Number(inv.payouts_made) || 0;
-
-          // All products are DAILY_PAYOUT
-          if (daysElapsed > currentPayouts) {
-            const cyclesToPay = daysElapsed - currentPayouts;
-            let amountToAdd = 0;
-
-            if (currentPayouts + cyclesToPay > inv.products.duration_days) {
-              const remaining = inv.products.duration_days - currentPayouts;
-              if (remaining > 0) amountToAdd = (remaining * inv.products.daily_payout);
-
-              const { error } = await supabase.from("investments").update({ payouts_made: inv.products.duration_days, status: "COMPLETED" }).eq("id", inv.id);
-              if (!error) {
-                totalCreditToAdd += amountToAdd;
-                updatedInvs[i].payouts_made = inv.products.duration_days;
-                updatedInvs[i].status = "COMPLETED";
-              }
-            } else {
-              amountToAdd = (cyclesToPay * inv.products.daily_payout);
-
-              const { error } = await supabase.from("investments").update({ payouts_made: daysElapsed }).eq("id", inv.id);
-              if (!error) {
-                totalCreditToAdd += amountToAdd;
-                updatedInvs[i].payouts_made = daysElapsed;
-              }
-            }
-          }
-        }
-
-        if (totalCreditToAdd > 0) {
-          const { data: bal } = await supabase.from("balances").select("available").eq("user_id", user.id).single();
-          if (bal) {
-            const newBalance = Number(bal.available) + totalCreditToAdd;
-            await supabase.from("balances").update({ available: newBalance }).eq("user_id", user.id);
-            await supabase.from("transactions").insert({
-              user_id: user.id, type: "DAILY_EARNING", amount: totalCreditToAdd, status: "COMPLETED"
-            });
-            alert(`UGX ${totalCreditToAdd.toLocaleString()} has been credited to your balance!`);
-          }
-        }
-        setInvestments(updatedInvs);
-      }
-      setIsLoading(false);
-    };
-
-    fetchAndProcessInvestments();
-    const interval = setInterval(fetchAndProcessInvestments, 30000);
-    return () => clearInterval(interval);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Failed to load products");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  const handlePurchase = async (perfume: any) => {
+    if (!userId) {
+      setMessage({ text: "Please log in first", isError: true });
+      return;
+    }
+    setPurchasingId(perfume.id);
+    setMessage({ text: "", isError: false });
+
+    try {
+      const { data: bal, error: balErr } = await supabase
+        .from("balances")
+        .select("available")
+        .eq("user_id", userId)
+        .single();
+
+      const available = Number(bal?.available || 0);
+      if (balErr || !bal) throw new Error("Could not load balance");
+
+      const price = Number(perfume.price);
+      if (available < price)
+        throw new Error("Insufficient balance. Please recharge first.");
+
+      const newBalance = available - price;
+      const { error: updErr } = await supabase
+        .from("balances")
+        .update({ available: newBalance })
+        .eq("user_id", userId);
+      if (updErr) throw updErr;
+
+      const { error: upErr } = await supabase
+        .from("user_perfumes")
+        .insert({ user_id: userId, perfume_id: perfume.id });
+      if (upErr) throw upErr;
+
+      const { error: txErr } = await supabase
+        .from("transactions")
+        .insert({
+          user_id: userId,
+          type: "PURCHASE",
+          amount: price,
+          status: "COMPLETED",
+        });
+      if (txErr) throw txErr;
+
+      setMyProductsCount((c) => c + 1);
+      await loadData();
+      alert(`You purchased ${perfume.name}!`);
+    } catch (e: any) {
+      setMessage({ text: e.message || "Purchase failed", isError: true });
+    } finally {
+      setPurchasingId(null);
+    }
+  };
+
+  const purchasedDetails = userPerfumes.map((up: any) => {
+    const perfume = perfumes.find((p) => p.id === up.perfume_id);
+    return { ...up, perfume };
+  });
+
   return (
-    <div className="min-h-screen bg-[#f0f9ff] text-gray-900 p-5 pb-24">
-      <div className="mb-8 pt-4">
-        <h1 className="text-2xl font-black text-gray-900 tracking-tight">My Income</h1>
-        <p className="text-gray-500 text-sm mt-1">Track your active Novida VIPs</p>
+    <div className="min-h-screen bg-[#0d0709] text-white px-4 pt-6 pb-28">
+      {/* MY PRODUCTS banner */}
+      <button
+        onClick={() => setShowMyProducts(true)}
+        className="relative w-full h-24 rounded-2xl overflow-hidden border border-[#E8B4A8]/30 mb-3 text-left"
+      >
+        <img
+          src={perfumes[0]?.image || FALLBACK_BANNER_1}
+          alt="My products"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-black/55" />
+        <div className="relative z-10 h-full flex items-center justify-between px-5">
+          <div>
+            <p className="text-[#E8B4A8] text-[11px] font-bold tracking-[0.2em]">
+              MY PRODUCTS
+            </p>
+            <p className="text-white text-2xl font-black mt-0.5">
+              {myProductsCount}
+            </p>
+          </div>
+          <span className="text-white/70 text-2xl">›</span>
+        </div>
+      </button>
+
+      {/* CUMULATIVE INCOME banner */}
+      <div className="relative w-full h-24 rounded-2xl overflow-hidden border border-[#E8B4A8]/30 mb-6">
+        <img
+          src={perfumes[1]?.image || FALLBACK_BANNER_2}
+          alt="Cumulative income"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+        <div className="absolute inset-0 bg-black/55" />
+        <div className="relative z-10 h-full flex items-center justify-between px-5">
+          <div>
+            <p className="text-[#E8B4A8] text-[11px] font-bold tracking-[0.2em]">
+              CUMULATIVE INCOME
+            </p>
+            <p className="text-white text-2xl font-black mt-0.5">
+              UGX {cumulativeIncome.toLocaleString()}
+            </p>
+          </div>
+          <span className="text-white/70 text-2xl">›</span>
+        </div>
       </div>
 
-      {isLoading ? (
-        <div className="text-center text-blue-500 mt-10 font-bold">Loading your portfolio...</div>
-      ) : loadError ? (
-        <div className="bg-red-50 border border-red-100 text-red-600 p-5 rounded-3xl text-sm font-bold text-center">
-          Could not load your investments: {loadError}
+      {message.text && (
+        <div
+          className={`text-center p-3 mb-4 rounded-xl text-sm font-medium border ${
+            message.isError
+              ? "bg-red-500/15 text-red-300 border-red-400/30"
+              : "bg-emerald-500/15 text-emerald-300 border-emerald-400/30"
+          }`}
+        >
+          {message.text}
         </div>
-      ) : investments.length === 0 ? (
-        <div className="flex flex-col items-center justify-center mt-20 text-center bg-white p-8 rounded-3xl border border-gray-100 shadow-sm">
-          <div className="w-20 h-20 bg-blue-50 rounded-full flex items-center justify-center mb-4 text-blue-500">
-            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-          </div>
-          <p className="text-gray-800 font-bold">No active investments</p>
-          <p className="text-gray-500 text-sm mt-1">Go to Home and buy a VIP plan to start earning.</p>
+      )}
+
+      {loading ? (
+        <div className="text-center text-[#E8B4A8] mt-10 font-bold">
+          Loading products...
+        </div>
+      ) : error ? (
+        <div className="bg-red-500/15 border border-red-400/30 text-red-300 p-5 rounded-2xl text-sm font-bold text-center">
+          Could not load products: {error}
+        </div>
+      ) : perfumes.length === 0 ? (
+        <div className="text-center text-white/50 mt-10">
+          No products available yet.
         </div>
       ) : (
         <div className="space-y-4">
-          {investments.map((inv, index) => {
-            if (!inv.products) return null;
-            const p = inv.products;
+          {perfumes.map((perfume) => (
+            <div
+              key={perfume.id}
+              className="rounded-2xl border border-[#E8B4A8]/20 bg-[#120b0e] p-4 flex gap-4"
+            >
+              <img
+                src={perfume.image}
+                alt={perfume.name}
+                className="w-24 h-28 object-cover rounded-xl border border-[#E8B4A8]/15 bg-black/40 shrink-0"
+              />
 
-            const startTime = new Date(inv.created_at).getTime();
-            const hoursElapsed = (Date.now() - startTime) / (1000 * 60 * 60);
-            const displayDays = Math.floor(hoursElapsed / 24);
-            const currentPayouts = Number(inv.payouts_made) || 0;
+              <div className="flex-1 min-w-0">
+                <h3 className="text-white text-xl font-black leading-tight mb-2">
+                  {perfume.name}
+                </h3>
 
-            // Next payout happens once the next full 24h cycle is reached
-            const targetTime = startTime + ((currentPayouts + 1) * 24 * 60 * 60 * 1000);
-
-            const totalExpected = Number(inv.expected_return);
-            const initialAmount = Number(inv.amount) > 0 ? Number(inv.amount) : p.min_amount;
-            const totalClaimed = currentPayouts * p.daily_payout;
-
-            const progressPercent = Math.min((hoursElapsed / (p.duration_days * 24)) * 100, 100);
-            const isCompleted = inv.status === "COMPLETED" || hoursElapsed >= (p.duration_days * 24);
-            const imgUrl = NOVIDA_IMAGES[index % NOVIDA_IMAGES.length];
-
-            return (
-              <div key={inv.id} className="bg-white border border-gray-100 rounded-3xl p-5 shadow-[0_8px_30px_rgba(0,0,0,0.04)] relative overflow-hidden flex flex-col">
-                <div className="flex justify-between items-start mb-4">
-                  <div className="flex gap-3">
-                    <img
-                      src={imgUrl}
-                      alt={p.name}
-                      className="w-12 h-12 rounded-xl object-cover border border-gray-100"
-                    />
-                    <div>
-                      <h3 className="text-[16px] font-black text-gray-900 leading-tight">{p.name}</h3>
-                      <span className={`text-[9px] font-bold px-2 py-0.5 rounded-md uppercase tracking-wider mt-1 inline-block ${isCompleted ? 'bg-gray-100 text-gray-500' : 'bg-blue-50 text-blue-600'}`}>
-                        {isCompleted ? "COMPLETED" : "ACTIVE"}
-                      </span>
-                    </div>
+                <div className="space-y-1.5 text-sm">
+                  <div className="flex justify-between">
+                    <span className="text-white/55">Price</span>
+                    <span className="text-white font-bold">
+                      UGX {Number(perfume.price).toLocaleString()}
+                    </span>
                   </div>
-                  <p className="text-[10px] text-gray-400 font-bold">{new Date(inv.created_at).toLocaleDateString()}</p>
-                </div>
-
-                <div className="bg-[#f8fafc] rounded-2xl p-4 grid grid-cols-2 gap-y-4 gap-x-2 mb-4 border border-gray-100">
-                  <div>
-                    <p className="text-[10px] text-gray-500 font-bold uppercase mb-0.5">Principal</p>
-                    <p className="text-sm font-black text-gray-900">UGX {initialAmount.toLocaleString()}</p>
+                  <div className="flex justify-between">
+                    <span className="text-white/55">Daily return</span>
+                    <span className="text-white font-bold">
+                      UGX {Number(perfume.daily).toLocaleString()}
+                    </span>
                   </div>
-                  <div>
-                    <p className="text-[10px] text-gray-500 font-bold uppercase mb-0.5">Daily Return</p>
-                    <p className="text-sm font-black text-blue-600">+UGX {p.daily_payout.toLocaleString()}</p>
+                  <div className="flex justify-between">
+                    <span className="text-white/55">Cycle</span>
+                    <span className="text-white font-bold">
+                      {perfume.cycle} days
+                    </span>
                   </div>
-                  <div>
-                    <p className="text-[10px] text-gray-500 font-bold uppercase mb-0.5">Total Claimed</p>
-                    <p className="text-sm font-black text-green-600">UGX {isCompleted ? totalExpected.toLocaleString() : totalClaimed.toLocaleString()}</p>
-                  </div>
-                  <div>
-                    <p className="text-[10px] text-gray-500 font-bold uppercase mb-0.5">Cycle Progress</p>
-                    <p className="text-sm font-black text-gray-900 flex items-center gap-1">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
-                      {Math.min(displayDays, p.duration_days)} / {p.duration_days} Days
-                    </p>
+                  <div className="flex justify-between">
+                    <span className="text-white/55">Total revenue</span>
+                    <span className="text-white font-bold">
+                      UGX {Number(perfume.total).toLocaleString()}
+                    </span>
                   </div>
                 </div>
 
-                <div className="mb-4 px-1">
-                  <div className="flex justify-between items-center mb-1">
-                    <p className="text-[10px] text-gray-500 font-bold">{Math.floor(progressPercent)}% completed</p>
-                  </div>
-                  <div className="w-full bg-gray-100 h-2 rounded-full overflow-hidden">
-                    <div className="h-full bg-blue-600 rounded-full transition-all duration-1000" style={{ width: `${progressPercent}%` }}></div>
-                  </div>
-                </div>
-
-                {!isCompleted && (
-                  <div className="flex justify-between items-center bg-[#f8fafc] border border-blue-100 p-3 rounded-xl">
-                    <div className="flex items-center gap-2">
-                      <div className="w-6 h-6 rounded-full bg-blue-100 flex items-center justify-center">
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#2563eb" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
-                      </div>
-                      <p className="text-[11px] text-gray-700 font-bold">Next Payout in:</p>
-                    </div>
-                    <p className="text-[14px] font-black">
-                      <LiveTimer targetTime={targetTime} />
-                    </p>
-                  </div>
-                )}
+                <button
+                  onClick={() => handlePurchase(perfume)}
+                  disabled={purchasingId === perfume.id}
+                  className={`w-full h-11 rounded-xl font-bold mt-3 ${BTN_GRAD} ${
+                    purchasingId === perfume.id ? "opacity-60" : ""
+                  }`}
+                >
+                  {purchasingId === perfume.id ? "Processing..." : "Purchase"}
+                </button>
               </div>
-            );
-          })}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* MY PRODUCTS MODAL */}
+      {showMyProducts && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#171013] border border-[#E8B4A8]/25 w-full max-w-md rounded-3xl p-6 shadow-2xl max-h-[80vh] flex flex-col">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-xl font-bold text-white">My Products</h3>
+              <button
+                onClick={() => setShowMyProducts(false)}
+                className="text-white/50 hover:text-white text-lg"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-3">
+              {purchasedDetails.length === 0 ? (
+                <p className="text-center text-white/50 mt-10 text-sm">
+                  You haven't purchased any products yet.
+                </p>
+              ) : (
+                purchasedDetails.map((item: any, idx) => (
+                  <div
+                    key={item.id || idx}
+                    className="flex items-center gap-3 bg-white/5 border border-white/10 p-3 rounded-2xl"
+                  >
+                    {item.perfume?.image && (
+                      <img
+                        src={item.perfume.image}
+                        alt={item.perfume.name}
+                        className="w-12 h-12 rounded-lg object-cover"
+                      />
+                    )}
+                    <div>
+                      <p className="text-white font-bold text-sm">
+                        {item.perfume?.name || "Unknown product"}
+                      </p>
+                      {item.perfume && (
+                        <p className="text-[11px] text-white/50">
+                          UGX {Number(item.perfume.price).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>
